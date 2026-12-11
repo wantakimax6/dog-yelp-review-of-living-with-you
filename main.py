@@ -39,20 +39,34 @@ def validate_review(text: str) -> str:
         raise TypeError("review must be a string")
     if text != text.strip():
         raise ValueError("review must not have leading or trailing space")
-    if not text:
-        raise ValueError("review must not be empty")
-    if "\n" in text or "\r" in text:
-        raise ValueError("review must be a single line")
-    if len(text) > MAX_CHARACTERS:
+    if not text or not text.strip():
+        raise ValueError("review must not be empty or whitespace-only")
+    if any(ch in text for ch in ("\n", "\r", "\t", "\v", "\f", "\0")):
+        raise ValueError("review must be a single line without control characters")
+    if not 1 <= len(text) <= MAX_CHARACTERS:
         raise ValueError(
-            f"review is {len(text)} characters, over the {MAX_CHARACTERS} limit"
+            f"review is {len(text)} characters, outside the "
+            f"1-{MAX_CHARACTERS} character range"
         )
-    # The text must survive a UTF-8 round trip exactly (the stars included).
-    if text.encode("utf-8").decode("utf-8") != text:
+    if "  " in text:
+        raise ValueError("review must not contain double spaces")
+    if any(ch != " " and ch.isspace() for ch in text):
+        raise ValueError("review must use plain spaces only")
+    # The text must survive a UTF-8 round trip exactly (the stars included),
+    # with no replacement characters or lone surrogates sneaking through.
+    encoded = text.encode("utf-8", errors="strict")
+    if encoded.decode("utf-8", errors="strict") != text:
         raise ValueError("review is not clean UTF-8 text")
-    stars = text.split(" ", 1)[0]
+    if "\ufffd" in text:
+        raise ValueError("review must not contain replacement characters")
+    # Exactly five star symbols at the very start, then one space, then prose.
+    stars = text[:5]
     if len(stars) != 5 or any(ch not in "★☆" for ch in stars):
         raise ValueError("review must open with a five-star rating")
+    if len(text) <= 6 or text[5] != " " or not text[6].isalnum():
+        raise ValueError("review prose must follow the rating after one space")
+    if any(ch in "★☆" for ch in text[5:]):
+        raise ValueError("star symbols belong only in the opening rating")
     if "★" not in stars:
         raise ValueError("review must award at least one star")
     return text
@@ -72,6 +86,13 @@ def main() -> None:
     # One line, no trailing newline games: the file holds exactly the
     # reviewed text, byte for byte, on every run.
     destination.write_text(review, encoding="utf-8")
+    # Read-back check: what landed on disk must be byte-identical to the
+    # validated review — exactly one line, no added newline, no truncation.
+    written = destination.read_bytes()
+    if written != review.encode("utf-8"):
+        raise OSError("written entry does not match the validated review")
+    if written.count(b"\n") != 0 or written.count(b"\r") != 0:
+        raise OSError("written entry must contain exactly one line")
 
 
 if __name__ == "__main__":
